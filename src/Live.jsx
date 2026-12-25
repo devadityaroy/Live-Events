@@ -432,20 +432,22 @@ export function LiveInfo({ record: d, data, cursor }) {
       ) : (
         d.time && (
           <small>
-            {['regional', 'volcanoes'].includes(d.feedKey) ||
-            d.source === 'Greenhouse'
-              ? 'Updated'
-              : d.layer === 'jobs'
-                ? 'Posted'
-                : d.layer === 'quakes'
-                  ? 'Origin'
-                  : d.forecast
-                    ? 'Model input'
-                    : d.feedKey === 'aviation'
-                      ? 'Valid from'
-                      : d.source === 'GDACS'
-                        ? 'Bulletin'
-                        : 'Observed'}{' '}
+            {d.story
+              ? 'Published'
+              : ['regional', 'volcanoes'].includes(d.feedKey) ||
+                  d.source === 'Greenhouse'
+                ? 'Updated'
+                : d.layer === 'jobs'
+                  ? 'Posted'
+                  : d.layer === 'quakes'
+                    ? 'Origin'
+                    : d.forecast
+                      ? 'Model input'
+                      : d.feedKey === 'aviation'
+                        ? 'Valid from'
+                        : d.source === 'GDACS'
+                          ? 'Bulletin'
+                          : 'Observed'}{' '}
             {stamp(d.time)}
           </small>
         )

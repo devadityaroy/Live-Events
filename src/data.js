@@ -1,3 +1,5 @@
+import { marketKeys, newsKeys } from '../shared/monitors.js'
+import { extraLayers, presets } from './monitorLayers.js'
 import { preferred, identity } from './selection.js'
 import { mapKeys } from '../shared/maps.js'
 import density from './density.json' with { type: 'json' }
@@ -25,12 +27,13 @@ import {
   Plane,
 } from 'lucide-react'
 export const layers = {
+  ...extraLayers,
   wildfires: ['Wildfires', '#ff9417', Flame],
-  quakes: ['Earthquakes', '#ff5165', Activity],
+  quakes: ['Earthquakes', '#ffdc43', Activity],
   severeStorms: ['Severe weather', '#2ac9ff', CloudLightning],
   jobs: ['Jobs (beta)', '#ad75ff', BriefcaseBusiness],
   environment: ['Environment', '#39f4ab', Leaf],
-  airports: ['Infrastructure', '#ffb539', RadioTower],
+  airports: ['Airports', '#ffb539', RadioTower],
   webcams: ['Public webcams', '#53d8ec', Video],
   weather: ['City weather', '#68bfff', Sun],
   hotspots: ['Thermal hotspots', '#ff7639', ThermometerSun],
@@ -44,7 +47,7 @@ export const layers = {
   aviation: ['Aviation hazards', '#f6b94a', Plane],
   place: ['Location', '#ffffff', MapPin],
 }
-export const main = Object.keys(layers).slice(0, 7)
+export const main = presets.Overview
 export const feeds = Object.keys(sources)
 export const day = 86400000
 export const midnight = (time) => Math.floor(time / day) * day
@@ -72,6 +75,9 @@ export function sourceStatus(key, feed, now = Date.now()) {
   if (feed.regionalOnly || feed.parts?.some((p) => !p.ok && p.active !== false))
     return 'Partial'
   const maxAge = {
+    news: 3 * 3600000,
+    sectors: 6 * 3600000,
+    regions: 6 * 3600000,
     warnings: 6 * 60000,
     quakes: 6 * 60000,
     alerts: 3 * 3600000,
@@ -81,6 +87,11 @@ export function sourceStatus(key, feed, now = Date.now()) {
     aurora: 3600000,
     ice: 10 * day,
   }
+  if (
+    newsKeys.includes(key) &&
+    (!feed.latest || now - feed.latest > maxAge[key])
+  )
+    return 'Delayed'
   if (key === 'natural' && feed.latest && now - feed.latest > day * 2)
     return 'Delayed'
   if (maxAge[key] && feed.published && now - feed.published > maxAge[key])
@@ -130,11 +141,18 @@ export function useData() {
             ? 30000
             : Math.max(3000, delay - (Date.now() - raw.at) + 400)
       } catch {
-        delay = Math.min(delay, 30000)
+        delay =
+          key === 'facilities' || key === 'globalFlights'
+            ? delay
+            : Math.min(delay, 30000)
         if (active && remote)
           set((prev) => ({
             ...prev,
-            [key]: { at: prev[key]?.at, live: false },
+            [key]:
+              newsKeys.includes(key) &&
+              Date.now() - prev[key]?.at < sources[key][0] * 2000
+                ? { ...prev[key], offline: true, live: false }
+                : { at: prev[key]?.at, live: false },
           }))
       } finally {
         last.set(key, Date.now() + delay)
@@ -147,7 +165,19 @@ export function useData() {
       }
     }
     function refresh() {
-      for (const key of ['cities', 'reference', ...feeds])
+      for (const key of [
+        'reference',
+        'news',
+        'markets',
+        'regions',
+        'sectors',
+        'traffic',
+        'globalFlights',
+        'quakes',
+        'warnings',
+        'cities',
+        ...feeds,
+      ])
         if ((last.get(key) || 0) <= Date.now()) fetchData(key)
     }
     refresh()
@@ -210,10 +240,22 @@ export function allRecords(data) {
       : [{ ...c, id: c.code, layer: 'place', history: null }]
   })
 
+  const seen = new Set()
   return [
     ...feeds
-      .filter((k) => !['statistics', 'infrastructure'].includes(k))
+      .filter(
+        (k) => !['statistics', 'infrastructure', ...marketKeys].includes(k),
+      )
       .flatMap((k) => (data[k]?.items || []).map((i) => ({ ...i, feedKey: k })))
+      .filter((d) => {
+        if (d.id && seen.has(d.id)) return false
+        if (d.id) seen.add(d.id)
+        if (!d.story) return true
+        const title = fold(d.title)
+        if (seen.has(title)) return false
+        seen.add(title)
+        return true
+      })
       .map((record) =>
         Object.hasOwn(layers, record.layer)
           ? record
@@ -260,6 +302,8 @@ export function atTime(items, { start, end, replay }) {
   const include = preferred(items, end, replay)
   for (const d of items) {
     if (!include(d)) continue
+    if (d.story && ((!replay && d.time < end - 7 * day) || d.time > end))
+      continue
     if (!replay && d.layer === 'hotspots' && d.time < end - day) continue
     if (d.expires && d.expires <= end) continue
     if (
@@ -289,6 +333,10 @@ export function atTime(items, { start, end, replay }) {
   return out.sort((a, b) => (b.time || 0) - (a.time || 0))
 }
 export function statusText(d, replay = false) {
+  if (d.story) return 'Published'
+  if (['traffic', 'vessels', 'globalFlights', 'satellites'].includes(d.feedKey))
+    return 'Position'
+  if (d.layer === 'launches') return 'Scheduled'
   if (d.forecast) return 'Forecast'
   if (d.feedKey === 'regional') return 'Incident update'
   if (d.expires) return 'Active alert'
@@ -378,6 +426,7 @@ export function resolveSelection(choice, records) {
   )
 }
 export const providers = {
+  ...Object.fromEntries(Object.entries(extraLayers).map(([k, v]) => [k, v[3]])),
   quakes: ['quakes'],
   jobs: ['jobs'],
   air: ['air'],
@@ -397,7 +446,14 @@ export const providers = {
   aviation: ['aviation'],
 }
 
-export const nowOnly = [...mapKeys, 'jobs', 'airports', 'webcams', 'aviation']
+export const nowOnly = [
+  ...Object.keys(extraLayers).filter((k) => extraLayers[k][3] !== newsKeys),
+  ...mapKeys,
+  'jobs',
+  'airports',
+  'webcams',
+  'aviation',
+]
 export function layerCount(id, counts, data, replay) {
   if (replay && nowOnly.includes(id)) return 'Now'
   if (counts[id]) return counts[id]

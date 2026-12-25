@@ -1,3 +1,5 @@
+import { Signals } from './Signals'
+import { chokePoints } from '../shared/monitors.js'
 import {
   useState,
   useMemo,
@@ -9,11 +11,23 @@ import {
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
+import './dashboard.css'
+import {
+  useBriefing,
+  Wire,
+  Alerts,
+  Countries,
+  Channels,
+  Dialog,
+  useSaved,
+} from './Briefing'
+import { Markets, Ticker, Supply } from './Markets'
+import { regions, presets } from './monitorLayers'
 import { useSurface, ColorMaps } from './ColorMaps'
 import { nextStop } from './tours'
 import { mapKeys } from '../shared/maps'
 import Globe, { home, zoomLevel } from './Globe'
-import { Header, LayerPanel, Tools, Bottom } from './Controls'
+import { Header, LayerPanel, Tools, Bottom, ViewBar } from './Controls'
 import { Panel } from './Panels'
 import {
   useData,
@@ -26,17 +40,22 @@ import {
 } from './data'
 
 const getSize = () => ({ width: innerWidth, height: innerHeight })
-const small = () => innerWidth < 900 || innerHeight < 580
+const small = () => innerWidth < 960 || innerHeight < 580
 function App() {
   const data = useData()
-  const all = useMemo(() => allRecords(data), [data])
+  const all = useMemo(() => [...allRecords(data), ...chokePoints], [data])
   const [today, setToday] = useState(Date.now)
-  const [camera, setCamera] = useState(home),
+  const [flat, project] = useSaved('flat', false)
+  const [camera, setCamera] = useState(() =>
+      flat ? { lat: 0, lon: 0, zoom: 1 } : home,
+    ),
     frame = useRef()
   const [size, setSize] = useState(getSize)
-  const [mode, setMode] = useState(0),
+  const [region, setRegion] = useState('Global')
+  const [picked, pick] = useState(null)
+  const [mode, setMode] = useSaved('mode', 4),
     [clouds, setClouds] = useState(true)
-  const [enabled, setEnabled] = useState(main),
+  const [enabled, setEnabled] = useSaved('layers', main),
     [expanded, expand] = useState(!small())
   const [choice, setSelected] = useState(null),
     [panel, setPanel] = useState(null)
@@ -46,7 +65,9 @@ function App() {
   const [fullscreen, setFull] = useState(false),
     [notice, notify] = useState('')
   const [tour, setTour] = useState(false)
-  const [spin, setSpin] = useState(false)
+  const [spin, setSpin] = useState(
+    () => !flat && !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
   const [browseLayer, setBrowseLayer] = useState(null)
   const now = Math.max(
     today,
@@ -57,13 +78,48 @@ function App() {
     () => atTime(all, timeRange(now, days, offset)),
     [all, now, days, offset],
   )
-  const selected = resolveSelection(choice, items)
+  const selected = useMemo(
+    () => resolveSelection(choice, items),
+    [choice, items],
+  )
+  const brief = useBriefing(items, today)
+  function move(name) {
+    const [lat, lon, zoom] = regions[name]
+    open(null)
+    setRegion(name)
+    fly(
+      flat && name === 'Global'
+        ? { lat: 0, lon: 0, zoom: 1 }
+        : { lat, lon, zoom: flat ? zoom * 1.8 : zoom },
+    )
+  }
+  function groupToggle(ids, checked) {
+    setMap(null)
+    setEnabled((keys) =>
+      checked
+        ? keys.filter((k) => !ids.includes(k))
+        : [...new Set([...keys, ...ids])],
+    )
+  }
+  function preset(name) {
+    setEnabled(presets[name])
+    setMap(null)
+    brief.setDesk(
+      ['Overview', 'Climate'].includes(name)
+        ? name === 'Overview'
+          ? 'All'
+          : 'Climate'
+        : name,
+    )
+    if (cursor.replay) seek(0)
+    open(null)
+  }
   const [route, setRoute] = useState('world')
   const [map, setMap] = useState(null)
   const mapKey = cursor.replay
     ? null
     : selected
-      ? mapKeys.includes(selected.layer)
+      ? !selected.history && mapKeys.includes(selected.layer)
         ? selected.layer
         : null
       : map
@@ -134,6 +190,8 @@ function App() {
     frame.current = requestAnimationFrame(tick)
   }
   function select(point, watch = false) {
+    if (point.story && !items.some((d) => d.id === point.id))
+      point = { ...point, feedKey: null }
     setSelected(point)
     open('detail')
     if (watch) setTour(true)
@@ -242,12 +300,12 @@ function App() {
     setSpin(!spin)
   }
   useEffect(() => {
-    if (!spin) return
+    if (!spin || flat || panel) return
     let last = performance.now(),
       id
     function move(t) {
       if (t - last >= 32) {
-        const deg = Math.min(100, t - last) * 0.004
+        const deg = Math.min(100, t - last) * 0.00064
         setCamera((c) => ({ ...c, lon: (c.lon + deg / c.zoom) % 360 }))
         last = t
       }
@@ -255,16 +313,21 @@ function App() {
     }
     id = requestAnimationFrame(move)
     return () => cancelAnimationFrame(id)
-  }, [spin])
+  }, [spin, flat, panel])
   function reset() {
     open(null)
-    fly(home)
+    setRegion('Global')
+    fly(flat ? { lat: 0, lon: 0, zoom: 1 } : home)
   }
   function restore() {
-    reset()
+    open(null)
+    fly(home)
     setMap(null)
     setEnabled(main)
-    setMode(0)
+    setMode(4)
+    project(false)
+    setRegion('Global')
+    brief.setDesk('All')
     setClouds(true)
     changeDays(7)
     expand(!small())
@@ -348,13 +411,32 @@ function App() {
       return () => clearTimeout(id)
     }
   }, [notice])
+  const titles = {
+    signals: 'Signal ledger',
+    supply: 'Supply chain',
+    markets: 'Markets',
+    countries: 'Countries',
+    tv: 'Live TV',
+    alerts: 'Alerts',
+    predictions: 'Predictions',
+  }
+  const modal = titles[panel] || panel === 'news'
   const drawer = ['layers', 'detail', 'settings', 'sources'].includes(panel)
   return (
     <main
       style={{ '--accent': layers[selected?.layer]?.[1] || '#39f4bf' }}
-      className={fullscreen && !document.fullscreenElement ? 'focusMode' : ''}
+      className={[
+        fullscreen ? 'focusMode' : '',
+        modal ? 'modal' : '',
+        drawer ? 'drawer' : '',
+        flat ? 'flat' : '',
+        expanded ? 'layersOpen' : '',
+      ].join(' ')}
     >
       <Globe
+        instant={cursor.end}
+        flat={flat}
+        focused={fullscreen}
         {...{
           camera,
           setCamera,
@@ -385,41 +467,67 @@ function App() {
         />
       )}
       <Header
+        alerts={brief.unread}
+        browse={browse}
         {...{ panel, open, select, data, items }}
         history={offset !== 0}
       />
-      {(!panel || panel === 'detail') && (
+      <ViewBar
+        {...{ flat, region, move, open }}
+        project={(value) => {
+          project(value)
+          open(null)
+          setRegion('Global')
+          fly(value ? { ...home, lat: 0, lon: 0 } : home)
+        }}
+      />
+      {mapKey && !drawer && (
         <ColorMaps {...{ mapKey, texture, data, missing }} change={changeMap} />
       )}
       {!drawer && (
         <LayerPanel
-          next={() => changeTour('world')}
-          replay={cursor.replay}
-          {...{
-            enabled: mapKey ? [mapKey] : enabled,
-            toggle,
-            expanded,
-            expand,
-            open,
-            browse,
-            counts,
-            data,
-          }}
+          {...{ expanded, expand, open, groupToggle, browse }}
+          enabled={mapKey ? [mapKey] : enabled}
         />
       )}
+      <Wire
+        {...{ brief, open, select, region }}
+        replay={cursor.replay}
+        loading={['news', 'regions', 'sectors'].some((k) => !data[k])}
+        offline={['news', 'regions', 'sectors'].every(
+          (k) => data[k]?.live === false,
+        )}
+        expanded={panel === 'news'}
+      />
+      <Ticker {...{ data, open, pick }} />
+      {titles[panel] && (
+        <Dialog title={titles[panel]} open={open} key={'dialog-' + panel}>
+          {panel === 'signals' && <Signals counts={counts} browse={browse} />}
+          {panel === 'alerts' && <Alerts {...{ brief, select }} />}
+          {panel === 'supply' && (
+            <Supply {...{ items, brief, select, browse }} />
+          )}
+          {panel === 'countries' && (
+            <Countries items={items} stories={brief.stories} select={select} />
+          )}
+          {panel === 'tv' && <Channels browse={browse} />}
+          {['markets', 'predictions'].includes(panel) && (
+            <Markets {...{ data, picked, pick, open }} start={panel} />
+          )}
+        </Dialog>
+      )}
       <Tools
-        {...{ reset, locate, fullscreen, toggleFull, spin, rotate }}
+        {...{ reset, locate, fullscreen, toggleFull, spin, rotate, flat }}
         zoom={(factor) => {
+          setSpin(false)
           cancel()
           setCamera((c) => ({ ...c, zoom: zoomLevel(c.zoom * factor) }))
         }}
       />
       <Bottom
         {...{
-          mode,
           all,
           enabled,
-          setMode,
           open,
           panel,
           today,
@@ -432,6 +540,36 @@ function App() {
         }}
       />
       <Panel
+        {...{ mode, setMode, brief, preset }}
+        view={{
+          camera,
+          region,
+          flat,
+          mode,
+          enabled,
+          clouds,
+          days,
+          map,
+          desk: brief.desk,
+        }}
+        apply={(d) => {
+          changeDays(d.days)
+          setRegion(d.region)
+          project(d.flat)
+          setMode(d.mode)
+          setMap(d.map)
+          setEnabled(d.enabled.filter((key) => layers[key]))
+          setClouds(d.clouds)
+          brief.setDesk(d.desk)
+          fly(d.camera)
+        }}
+        colors={
+          <ColorMaps
+            {...{ mapKey, texture, data, missing }}
+            change={changeMap}
+          />
+        }
+        startTour={() => changeTour('world')}
         goLive={() => {
           setToday(Date.now())
           setOffset(0)

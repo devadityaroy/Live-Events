@@ -1,3 +1,14 @@
+import {
+  canada,
+  disruptions,
+  economics,
+  facilities,
+  globalFlights,
+  radiation,
+  rivers,
+  roads,
+  space,
+} from './indicators.js'
 import { readCache, saveCache } from './cache.js'
 import { warnings, alerts, quakes, natural } from './events.js'
 import { webcams } from './cameras.js'
@@ -7,7 +18,42 @@ import { hotspots } from './heat.js'
 import { air, weather } from './conditions.js'
 import { statistics, infrastructure } from './reference.js'
 import { sources } from '../shared/sources.js'
+import { news, sectors, regions } from './news.js'
+import { markets, assetsFeed, predictions } from './markets.js'
+import {
+  traffic,
+  vessels,
+  cables,
+  landings,
+  outbreaks,
+  satellites,
+  ports,
+} from './traffic.js'
+import { power } from './power.js'
 export const feeds = {
+  news,
+  markets,
+  sectors,
+  regions,
+  assets: assetsFeed,
+  predictions,
+  traffic,
+  vessels,
+  satellites,
+  outbreaks,
+  cables,
+  landings,
+  ports,
+  power,
+  canada,
+  disruptions,
+  economics,
+  facilities,
+  globalFlights,
+  radiation,
+  rivers,
+  roads,
+  space,
   quakes,
   warnings,
   alerts,

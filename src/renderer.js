@@ -32,7 +32,8 @@ export function earthRenderer(canvas) {
   const a = gl.getAttribLocation(program, 'coord')
   gl.enableVertexAttribArray(a)
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0)
-  const uniform = (name) => gl.getUniformLocation(program, name)
+  const uniforms = new Map()
+  const uniform = (name) => { if (!uniforms.has(name)) uniforms.set(name, gl.getUniformLocation(program, name)); return uniforms.get(name) }
   const layerTexture = gl.createTexture()
   gl.activeTexture(gl.TEXTURE3)
   gl.bindTexture(gl.TEXTURE_2D, layerTexture)
@@ -54,10 +55,11 @@ export function earthRenderer(canvas) {
   let view,
     disposed = false
   function paint(next) {
-    if (next.overlay && view?.overlay !== next.overlay) {
+    const texture = next.overlay || next.atlas
+    if (texture && (view?.overlay || view?.atlas) !== texture) {
       gl.activeTexture(gl.TEXTURE3)
       gl.bindTexture(gl.TEXTURE_2D, layerTexture)
-      const { width, height, data } = next.overlay.image
+      const { width, height, data } = texture.image
       gl.texImage2D(
         gl.TEXTURE_2D,
         0,
@@ -72,7 +74,13 @@ export function earthRenderer(canvas) {
     }
     gl.uniform1i(
       uniform('thematic'),
-      next.overlay?.key === 'aurora' ? 2 : next.overlay ? 1 : 0,
+      next.overlay?.key === 'aurora'
+        ? 2
+        : next.overlay
+          ? 1
+          : next.atlas
+            ? 3
+            : 0,
     )
     view = next
     const { width, height, x, y, r, lon, lat, mode, clouds } = next
@@ -88,9 +96,11 @@ export function earthRenderer(canvas) {
     gl.uniform2f(uniform('resolution'), canvas.width, canvas.height)
     gl.uniform2f(uniform('center'), x * scale, (height - y) * scale)
     gl.uniform2f(uniform('rotation'), lon * radians, lat * radians)
+    gl.uniform2f(uniform('subsolar'), ...next.sun)
     gl.uniform1f(uniform('radius'), r * scale)
     gl.uniform1f(uniform('cover'), clouds && mode !== 2 ? 1 : 0)
     gl.uniform1i(uniform('mode'), mode)
+    gl.uniform1i(uniform('flatView'), next.flat ? 1 : 0)
     const tint = next.tint
       ?.match(/[a-f0-9]{2}/gi)
       ?.map((c) => parseInt(c, 16) / 255) || [0, 0, 0]
@@ -138,7 +148,7 @@ export function earthRenderer(canvas) {
         gl.UNSIGNED_BYTE,
         source,
       )
-      if (i !== 1) {
+      if (image.width && (image.width & (image.width - 1)) === 0) {
         gl.generateMipmap(gl.TEXTURE_2D)
         gl.texParameteri(
           gl.TEXTURE_2D,
@@ -191,8 +201,8 @@ function software(canvas) {
       s = Math.sin(lat * radians),
       c = Math.cos(lat * radians)
     for (
-      let j = Math.max(0, Math.floor(y - r));
-      j < Math.min(y + r, height);
+      let j = next.flat ? 0 : Math.max(0, Math.floor(y - r));
+      j < (next.flat ? height : Math.min(y + r, height));
       j++
     )
       for (
@@ -202,24 +212,61 @@ function software(canvas) {
       ) {
         const u = (i - x) / r,
           v = (y - j) / r,
-          z = Math.sqrt(1 - u * u - v * v)
+          z = next.flat ? 1 : Math.sqrt(1 - u * u - v * v)
         if (!(z >= 0)) continue
         const col =
           Math.floor(
             4096 *
-              (1.5 + (Math.atan2(u, z * c - v * s) + lon * radians) / 6.283185),
+              (1.5 +
+                ((next.flat ? u * Math.PI : Math.atan2(u, z * c - v * s)) +
+                  lon * radians) /
+                  6.283185),
           ) % 4096
         const row = Math.floor(
-          2048 * (0.5 - Math.asin(v * c + z * s) / Math.PI),
+          2048 *
+            (0.5 -
+              (next.flat
+                ? v * Math.PI + lat * radians
+                : Math.asin(v * c + z * s)) /
+                Math.PI),
         )
         const p = 4 * (row * 4096 + col),
           q = 4 * (j * width + i)
+        if (row < 0 || row >= 2048) continue
         const day =
-          mode === 1
-            ? 0
-            : mode === 2
-              ? 1
-              : Math.min(1, Math.max(0, 0.55 - u + v * 0.7 + z * 0.63))
+          mode === 5
+            ? Math.max(
+                0,
+                Math.min(
+                  1,
+                  0.5 +
+                    6 *
+                      (Math.sin((0.5 - row / 2048) * Math.PI) *
+                        Math.sin(next.sun[1]) +
+                        Math.cos((0.5 - row / 2048) * Math.PI) *
+                          Math.cos(next.sun[1]) *
+                          Math.cos((col / 2048 - 1) * Math.PI - next.sun[0])),
+                ),
+              )
+            : mode === 1
+              ? 0
+              : mode === 2
+                ? 1
+                : Math.min(1, Math.max(0, 0.55 - u + v * 0.7 + z * 0.63))
+        if (mode === 4 && !next.overlay) {
+          const border = next.atlas?.image.data[p] || 0
+          const land = next.atlas?.image.data[p + 3] || 0
+          for (let n = 0; n < 3; n++)
+            output.data[q + n] =
+              [2, 9, 20][n] +
+              land * [0.07, 0.08, 0.11][n] +
+              maps[0][p + n] * 0.17 +
+              border * [0.45, 0.39, 0.25][n] +
+              (maps[1]?.[p] || 0) * [2.6, 1.85, 0.8][n] +
+              [5, 130, 255][n] * (1 - z) ** 3
+          output.data[q + 3] = 255
+          continue
+        }
         if (mode === 3 && !next.overlay) {
           const ocean = maps[0][p + 2] - maps[0][p] > 24
           for (let n = 0; n < 3; n++)
@@ -236,7 +283,7 @@ function software(canvas) {
             (maps[1]?.[p + n] || 0) * (1 - day) +
             [5, 100, 255][n] * ((1 - z) ** 3 + 0.04)
         if (next.overlay) {
-          const { width: w, height: h, data } = next.overlay.image
+          const { width: w, height: h, data } = texture.image
           const idx =
             (Math.floor((row * h) / 2048) * w + Math.floor((col * w) / 4096)) *
             4

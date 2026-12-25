@@ -1,3 +1,16 @@
+import { groups, regions } from './monitorLayers'
+import {
+  House,
+  ChartNoAxesCombined,
+  Flag,
+  Tv,
+  Bell,
+  Earth,
+  Map,
+  ChevronUp,
+  RotateCw,
+  PanelRightOpen,
+} from 'lucide-react'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Search,
@@ -9,28 +22,12 @@ import {
   Maximize,
   Minimize,
   Layers,
-  Calendar,
   Play,
   Pause,
   ChevronDown,
-  Info,
-  Check,
   ChevronRight,
-  Orbit,
-  Rotate3D,
 } from 'lucide-react'
-import {
-  layers,
-  main,
-  resultsFor,
-  dateLabel,
-  day,
-  hour,
-  midnight,
-  feeds,
-  sourceStatus,
-  layerCount,
-} from './data'
+import { layers, resultsFor, dateLabel, day, hour, midnight } from './data'
 export function List({ items, select }) {
   const [count, set] = useState(30)
   return (
@@ -44,6 +41,7 @@ export function List({ items, select }) {
               <strong>{d.title}</strong>
               <small>
                 {[
+                  d.story ? d.source : '',
                   d.layer === 'jobs' ? d.info + ' · ' + d.source : '',
                   ['weather', 'air', 'population', 'environment'].includes(
                     d.layer,
@@ -80,7 +78,16 @@ function Clock() {
   }, [])
   return <time>UTC {now.toISOString().slice(11, 19)}</time>
 }
-export function Header({ panel, open, select, data, items, history }) {
+export function Header({
+  panel,
+  open,
+  select,
+  data,
+  items,
+  history,
+  alerts,
+  browse,
+}) {
   const [query, set] = useState(''),
     input = useRef()
   const search = panel === 'search'
@@ -88,20 +95,45 @@ export function Header({ panel, open, select, data, items, history }) {
     () => (search ? resultsFor(query, items, data.cities || []) : []),
     [query, items, data.cities, search],
   )
-  const issues = feeds.filter((k) => {
-    const status = sourceStatus(k, data[k])
-    if (
-      k === 'natural' &&
-      status === 'Delayed' &&
-      !items.some((d) => d.feedKey === 'natural')
-    )
-      return false
-    return status !== 'Connected'
-  })
-  const live = issues.length === 0
-  const partial = feeds.some((k) => data[k]?.live)
-  const delayed = issues.every((k) => sourceStatus(k, data[k]) === 'Delayed')
-  const loading = feeds.some((k) => !data[k])
+  const connected = ['news', 'regions', 'sectors'].some(
+    (k) =>
+      data[k]?.live &&
+      Date.now() - data[k].at < 420000 &&
+      Date.now() - data[k].latest < 10800000,
+  )
+  const commands = Object.keys(layers).filter(
+    (k) =>
+      k !== 'place' &&
+      query &&
+      layers[k][0].toLowerCase().includes(query.toLowerCase()),
+  )
+  const pages = [
+    [null, 'Overview', House],
+    ['signals', 'Signals', Earth],
+    ['markets', 'Markets', ChartNoAxesCombined],
+    ['countries', 'Countries', Flag],
+    ['tv', 'Live TV', Tv],
+  ]
+  const links = [
+    ...pages.slice(1),
+    ['news', 'Live feed'],
+    ['alerts', 'Alerts'],
+    ['sources', 'Data sources'],
+    ['settings', 'Settings'],
+    ['layers', 'All layers'],
+    ['predictions', 'Predictions'],
+    ['supply', 'Supply chain'],
+  ].filter(
+    ([, name]) => query && name.toLowerCase().includes(query.toLowerCase()),
+  )
+  const tickers = [
+    ...(data.markets?.items || []),
+    ...(data.assets?.items || []),
+  ].filter(
+    (d) =>
+      query &&
+      (d.name + ' ' + d.symbol).toLowerCase().includes(query.toLowerCase()),
+  )
   useEffect(() => {
     if (search) input.current.focus()
     else {
@@ -115,6 +147,25 @@ export function Header({ panel, open, select, data, items, history }) {
         <img src="/orbit.svg" alt="" />
         Orbital
       </h1>
+      <nav>
+        {pages.map(([key, label, Icon]) => (
+          <button
+            key={label}
+            title={label}
+            aria-label={label}
+            aria-current={
+              panel === key ||
+              (!key && !['signals', 'markets', 'countries', 'tv'].includes(panel))
+                ? 'page'
+                : undefined
+            }
+            onClick={() => open(key)}
+          >
+            <Icon />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
       <div className="searchArea">
         <div className="search glass">
           <button title="Search" onClick={() => open('search')}>
@@ -122,13 +173,23 @@ export function Header({ panel, open, select, data, items, history }) {
           </button>
           <input
             ref={input}
-            aria-label="Search places, events, jobs"
-            placeholder="Search places, events, jobs..."
+            aria-label="Search places, events, news, markets and layers"
+            placeholder="Search…"
             value={query}
             onFocus={() => open('search')}
             onChange={(e) => set(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && result[0]) select(result[0])
+              if (e.key === 'Enter') {
+                if (
+                  links.length &&
+                  links[0][1].toLowerCase() === query.toLowerCase()
+                )
+                  open(links[0][0])
+                else if (result[0]) select(result[0])
+                else if (links.length) open(links[0][0])
+                else if (commands.length) browse(commands[0])
+                else if (tickers.length) open('markets')
+              }
             }}
           />
           {search ? (
@@ -143,42 +204,61 @@ export function Header({ panel, open, select, data, items, history }) {
         </div>
         {search && (
           <section className="glass searchList scroll">
+            {links.map(([k, label]) => (
+              <button className="result" key={k} onClick={() => open(k)}>
+                {label}
+                <ChevronRight />
+              </button>
+            ))}
+            {commands.map((k) => (
+              <button className="result" key={k} onClick={() => browse(k)}>
+                Layer · {layers[k][0]}
+                <ChevronRight />
+              </button>
+            ))}
+            {tickers.map((t) => (
+              <a
+                className="result"
+                key={t.symbol}
+                target="_blank"
+                rel="noreferrer"
+                href={t.url}
+              >
+                {t.name} · {t.price} {t.currency}
+              </a>
+            ))}
             <h3>{query ? result.length + ' results' : 'Recent reports'}</h3>
             <List key={query} items={result} select={select} />
-            {!!query && !result.length && (
-              <p>Try a city, country, job title or event type.</p>
-            )}
+            {!!query &&
+              !result.length &&
+              !links.length &&
+              !commands.length &&
+              !tickers.length && (
+                <p>Try a city, country, job title or event type.</p>
+              )}
           </section>
         )}
       </div>
       <div className="status">
         <button
           onClick={() => open('sources')}
-          title={
-            issues.length
-              ? issues
-                  .map((k) => k + ' · ' + sourceStatus(k, data[k]))
-                  .join(', ')
-              : 'All feeds connected'
-          }
-          className={history || !live ? 'stale' : ''}
+          title="Data sources and freshness"
+          className={history || !connected ? 'stale' : ''}
         >
           <i />
           {history
             ? 'REPLAY'
-            : loading
-              ? 'SYNC'
-              : live
-                ? 'LIVE'
-                : delayed
-                  ? 'DELAYED'
-                  : partial
-                    ? 'PARTIAL'
-                    : data.jobs
-                      ? 'OFFLINE'
-                      : 'SYNC'}
+            : connected
+              ? 'LIVE'
+              : !data.news
+                ? 'SYNC'
+                : 'DELAYED'}
         </button>
         <Clock />
+        <button title="Alerts" className="bell" onClick={() => open('alerts')}>
+          <Bell />
+          {alerts > 0 && <b>{alerts}</b>}
+        </button>
         <button
           className="circle"
           aria-label="Settings"
@@ -193,33 +273,8 @@ export function Header({ panel, open, select, data, items, history }) {
 export function Switch({ checked }) {
   return <span className={'toggle ' + (checked ? 'on' : '')} />
 }
-export function LayerRow({ id, enabled, toggle, browse, count }) {
+export function LayerRow({ id, enabled, toggle }) {
   const [name, color, Icon] = layers[id]
-  if (browse)
-    return (
-      <div className="layer lineRow">
-        <button
-          className="layerName"
-          onClick={() => browse(id)}
-          title={'Browse ' + name}
-        >
-          <Icon color={color} />
-          {name}
-          <small>
-            {count >= 1000 ? (count / 1000).toFixed(1) + 'k' : count}
-          </small>
-        </button>
-        <button
-          className="switchBtn"
-          role="switch"
-          aria-label={name}
-          aria-checked={enabled.includes(id)}
-          onClick={() => toggle(id)}
-        >
-          <Switch checked={enabled.includes(id)} />
-        </button>
-      </div>
-    )
   return (
     <button
       role="switch"
@@ -237,11 +292,9 @@ export function LayerPanel({
   expanded,
   expand,
   open,
-  counts,
-  replay,
-  next,
-  data,
-  ...props
+  enabled,
+  groupToggle,
+  browse,
 }) {
   if (!expanded)
     return (
@@ -251,42 +304,89 @@ export function LayerPanel({
         aria-label="Open data layers"
       >
         <Layers />
-        <span>Data layers</span>
+        <span>Map layers</span>
       </button>
     )
   return (
-    <aside className="glass layers">
+    <aside className="glass layers scroll">
       <button
         className="layerTitle"
         onClick={() => expand(false)}
         aria-label="Collapse data layers"
       >
         <Layers />
-        Data layers
-        <Minus />
+        Map layers
+        <ChevronUp />
       </button>
-      {main.map((k) => (
-        <LayerRow
-          key={k}
-          id={k}
-          count={layerCount(k, counts, data, replay)}
-          {...props}
-        />
-      ))}
+      {groups.map(([name, color, Icon, ids]) => {
+        const checked = ids.some((id) => enabled.includes(id))
+        return (
+          <div className="layer lineRow" key={name}>
+            <button
+              className="layerName"
+              onClick={() => browse(ids[0])}
+              title={'Browse ' + layers[ids[0]][0]}
+            >
+              <Icon color={color} />
+              {name}
+            </button>
+            <button
+              className="switchBtn"
+              role="switch"
+              aria-label={name}
+              aria-checked={checked}
+              onClick={() => groupToggle(ids, checked)}
+            >
+              <Switch checked={checked} />
+            </button>
+          </div>
+        )
+      })}
       <button className="more" onClick={() => open('layers')}>
         <Plus />
-        More layers
-      </button>
-      <button className="tourButton" onClick={next}>
-        <Orbit />
-        Spectate events
-        <Play fill="currentColor" />
+        All layers
       </button>
     </aside>
   )
 }
+export function ViewBar({ flat, project, region, move, open }) {
+  return (
+    <div className="viewBar">
+      <div className="glass">
+        <button aria-pressed={!flat} onClick={() => project(false)}>
+          <Earth />
+          Globe
+        </button>
+        <button aria-pressed={flat} onClick={() => project(true)}>
+          <Map />
+          Map
+        </button>
+      </div>
+      <label className="glass">
+        <select
+          aria-label="Region"
+          value={region}
+          onChange={(e) => move(e.target.value)}
+        >
+          {Object.keys(regions).map((r) => (
+            <option key={r}>{r}</option>
+          ))}
+        </select>
+        <ChevronDown />
+      </label>
+      <button
+        className="mobileNews glass"
+        title="Live feed"
+        onClick={() => open('news')}
+      >
+        <PanelRightOpen />
+      </button>
+    </div>
+  )
+}
 export function Tools({
   zoom,
+  flat,
   reset,
   locate,
   fullscreen,
@@ -295,18 +395,7 @@ export function Tools({
   rotate,
 }) {
   return (
-    <div className="tools">
-      <button
-        className={'circle spin ' + (spin ? 'active' : '')}
-        onClick={rotate}
-        aria-pressed={spin}
-        title={spin ? 'Stop rotation' : 'Rotate Earth'}
-      >
-        <Rotate3D />
-      </button>
-      <button className="compass circle" title="Reset globe" onClick={reset}>
-        N<i />
-      </button>
+    <div className="tools glass">
       <button className="circle" title="Zoom in" onClick={() => zoom(1.32)}>
         <Plus />
       </button>
@@ -317,6 +406,20 @@ export function Tools({
       >
         <Minus />
       </button>
+      {flat ? (
+        <button className="circle" title="Reset map" onClick={reset}>
+          <RotateCw />
+        </button>
+      ) : (
+        <button
+          className={'circle spin ' + (spin ? 'active' : '')}
+          aria-pressed={spin}
+          title={spin ? 'Stop rotation' : 'Rotate Earth'}
+          onClick={rotate}
+        >
+          <RotateCw />
+        </button>
+      )}
       <button className="circle" title="My location" onClick={locate}>
         <LocateFixed />
       </button>
@@ -330,12 +433,17 @@ export function Tools({
     </div>
   )
 }
-const maps = ['Satellite', 'Night lights', 'Daylight', 'Atlas']
+export const maps = [
+  'Satellite',
+  'Night lights',
+  'Daylight',
+  'Atlas',
+  'Orbital',
+  'Sunlight',
+]
 export function Bottom({
-  mode,
   all,
   enabled,
-  setMode,
   open,
   panel,
   today,
@@ -362,7 +470,7 @@ export function Bottom({
     const peak = Math.log1p(Math.max(1, ...points))
     return points.map((v) => Math.log1p(v) / peak)
   }, [all, enabled, days, today])
-  const ticks = Array.from({ length: 7 }, (_, i) => Math.round((i * max) / 6))
+
   const options = [1, 7, 14, 30]
   const label = (t) =>
     t === max
@@ -372,32 +480,6 @@ export function Bottom({
         : dateLabel(midnight(today) + (t - max) * day)
   return (
     <>
-      <div className="baseWrap">
-        {panel === 'base' && (
-          <div className="menu glass">
-            {maps.map((map, i) => (
-              <button
-                key={map}
-                onClick={() => {
-                  setMode(i)
-                  open(null)
-                }}
-              >
-                {map}
-                {i === mode && <Check />}
-              </button>
-            ))}
-          </div>
-        )}
-        <button
-          className="base glass"
-          onClick={() => open(panel === 'base' ? null : 'base')}
-        >
-          <i className={mode === 1 ? 'night' : ''} />
-          {maps[mode]}
-          <ChevronDown />
-        </button>
-      </div>
       <div className="timeline glass">
         <button
           className="play"
@@ -417,27 +499,11 @@ export function Bottom({
                 key={i}
                 style={{
                   height: v * 100 + '%',
-                  opacity: i / 72 > progress / 100 ? 0.19 : 0.68,
+                  opacity: i / 72 > progress / 100 ? 0.19 : 0.98,
                 }}
               />
             ))}
           </div>
-          <div className="track" />
-          <div className="line" />
-          {ticks.map((t) => (
-            <button
-              className={
-                t === max || ticks.indexOf(t) % 2 === 0
-                  ? 'tick'
-                  : 'tick extraTick'
-              }
-              key={t}
-              onClick={() => seek(t - max)}
-              style={{ left: 8.4 + (t / max) * 84.5 + '%' }}
-            >
-              {label(t)}
-            </button>
-          ))}
           <input
             aria-label="Timeline"
             aria-valuetext={label(value)}
@@ -454,6 +520,13 @@ export function Bottom({
             </span>
           )}
         </div>
+        <button
+          className="nowBtn"
+          title="Return to Now"
+          onClick={() => seek(0)}
+        >
+          Now
+        </button>
         <div className="period">
           {panel === 'period' && (
             <div className="menu glass">
@@ -469,16 +542,11 @@ export function Bottom({
             className="periodBtn"
             onClick={() => open(panel === 'period' ? null : 'period')}
           >
-            <Calendar />
             {days === 1 ? '24 hours' : days + ' days'}
             <ChevronDown />
           </button>
         </div>
       </div>
-      <button className="sourcesBtn" onClick={() => open('sources')}>
-        <Info />
-        Data sources
-      </button>
     </>
   )
 }

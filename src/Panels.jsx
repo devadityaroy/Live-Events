@@ -1,8 +1,12 @@
+import { nearbyPasses } from './passes'
+import { Photo, Saved, Context, downloadRecords, Workspaces } from './Briefing'
+import { maps } from './Controls'
+import { presets } from './monitorLayers'
 import Imagery, { AreaPhoto } from './Imagery'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { X, ExternalLink, ChevronRight, ArrowLeft } from 'lucide-react'
 import { LayerRow, List, Switch } from './Controls'
-import { distance, layers, layerCount } from './data'
+import { distance, layers, layerCount, dateLabel } from './data'
 import { Sources, LiveInfo, Catalog, TourControls } from './Live'
 function Compare({ record }) {
   const [metric, setMetric] = useState(record.layer === 'population' ? 2 : 0)
@@ -81,7 +85,38 @@ function Compare({ record }) {
     </div>
   )
 }
-function Record({ record: d, items, select, data, cursor }) {
+function Passes({ target, items, select, now }) {
+  const passes = useMemo(
+    () => nearbyPasses(target, items, now),
+    [target, items, now],
+  )
+  return (
+    <details className="passes">
+      <summary>Satellite passes · next 100 minutes</summary>
+      <small>
+        Approximate peak elevations above 10° at two-minute intervals. A pass
+        does not guarantee visibility or imaging.
+      </small>
+      {!passes.length && <p>No qualifying passes in the available tracks.</p>}
+      {passes.slice(0, 25).map(({ satellite, time, elevation }) => (
+        <button
+          key={satellite.id}
+          className="result"
+          onClick={() => select(satellite)}
+        >
+          <span>
+            {satellite.title}
+            <small>
+              {dateLabel(time, true)} · {Math.round(elevation)}°
+            </small>
+          </span>
+          <ChevronRight />
+        </button>
+      ))}
+    </details>
+  )
+}
+function Record({ record: d, items, select, data, cursor, brief }) {
   const [name, color, Icon] = layers[d.layer]
   const [radius, set] = useState(300)
   const nearby =
@@ -102,11 +137,20 @@ function Record({ record: d, items, select, data, cursor }) {
         {name}
       </div>
       <h2>{d.title}</h2>
+      {d.story && (
+        <>
+          <Photo item={d} />
+          <Saved item={d} saved={brief.saved} save={brief.save} />
+        </>
+      )}
       {d.location && <p>{d.location}</p>}
       {d.info && <p>{d.info}</p>}
-      {d.lat != null && !['webcams', 'jobs', 'aurora'].includes(d.layer) && (
-        <AreaPhoto record={d} cursor={cursor} />
-      )}
+      {!d.story &&
+        !d.history &&
+        d.lat != null &&
+        !['webcams', 'jobs', 'aurora'].includes(d.layer) && (
+          <AreaPhoto record={d} cursor={cursor} />
+        )}
       <LiveInfo record={d} data={data} cursor={cursor} />
       {d.lat != null && (
         <small>
@@ -114,14 +158,19 @@ function Record({ record: d, items, select, data, cursor }) {
           {Math.abs(d.lon).toFixed(3)}° {d.lon < 0 ? 'W' : 'E'}
         </small>
       )}
-      {d.lat != null && <Imagery point={d} />}
-      {d.history && <Compare record={d} />}
+
       {d.url?.startsWith('https://') && (
         <a className="recordLink" href={d.url} target="_blank" rel="noreferrer">
           {d.layer === 'jobs' ? 'View job · ' + d.source : d.source}
           <ExternalLink />
         </a>
       )}
+      {d.lat != null && !cursor.replay && d.layer !== 'satellites' && (
+        <Passes target={d} items={items} select={select} now={cursor.end} />
+      )}
+      {d.history && <Compare record={d} />}
+      <Context record={d} items={items} select={select} />
+      {d.lat != null && <Imagery point={d} />}
       {d.lat != null && (
         <>
           <div className="nearby">
@@ -152,6 +201,14 @@ function Record({ record: d, items, select, data, cursor }) {
 }
 export function Panel({
   panel,
+  brief,
+  mode,
+  setMode,
+  colors,
+  preset,
+  startTour,
+  view,
+  apply,
   open,
   enabled,
   toggle,
@@ -173,6 +230,7 @@ export function Panel({
   cursor,
   counts,
 }) {
+  const [query, search] = useState('')
   const [browse, set] = useState(browseLayer)
   const title = {
     sources: 'Data sources',
@@ -202,6 +260,7 @@ export function Panel({
             <Record
               {...{ data, cursor }}
               record={selected}
+              brief={brief}
               items={items}
               select={select}
             />
@@ -232,6 +291,14 @@ export function Panel({
         {panel === 'layers' &&
           (browse ? (
             <>
+              {results.length > 0 && (
+                <button
+                  className="link"
+                  onClick={() => downloadRecords(browse, results)}
+                >
+                  Export layer
+                </button>
+              )}
               <Catalog
                 {...{ browse, data, cursor, select, goLive }}
                 items={results}
@@ -240,12 +307,27 @@ export function Panel({
             </>
           ) : (
             <>
-              <p>
-                Choose which layers appear on the globe. Use the arrow to browse
-                reports.
-              </p>
+              {colors}
+              <button className="link" onClick={startTour}>
+                Spectate events
+              </button>
+              <small>
+                News pins show places mentioned in headlines. Flight trails
+                illustrate direction. Browse each layer for sources and timing.
+              </small>
+              <input
+                className="filter"
+                aria-label="Find layer"
+                placeholder="Find layer…"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
               {Object.keys(layers)
-                .filter((id) => id !== 'place')
+                .filter(
+                  (id) =>
+                    id !== 'place' &&
+                    layers[id][0].toLowerCase().includes(query.toLowerCase()),
+                )
                 .map((id) => (
                   <div key={id} className="browseRow">
                     <LayerRow {...{ id, enabled, toggle }} />
@@ -264,6 +346,34 @@ export function Panel({
           ))}
         {panel === 'settings' && (
           <>
+            <h3>Earth style</h3>
+            <div className="chips">
+              {maps.map((m, i) => (
+                <button
+                  key={m}
+                  aria-pressed={mode === i}
+                  onClick={() => setMode(i)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <Workspaces {...{ view, apply }} />
+            <h3>Layer and news presets</h3>
+            <div className="chips">
+              {Object.keys(presets).map((k) => (
+                <button key={k} onClick={() => preset(k)}>
+                  {k}
+                </button>
+              ))}
+            </div>
+            {colors}
+            <button className="link" onClick={startTour}>
+              Spectate events
+            </button>
+            <button className="link" onClick={() => open('sources')}>
+              Data sources
+            </button>
             <button
               className="layer"
               role="switch"
@@ -273,7 +383,10 @@ export function Panel({
               Cloud cover
               <Switch checked={clouds} />
             </button>
-            <p>Clouds appear in Satellite and Night lights views.</p>
+            <p>
+              Sunlight follows the UTC timeline. Cloud textures show a fixed
+              composite.
+            </p>
             <button className="link" onClick={reset}>
               Restore default view
             </button>

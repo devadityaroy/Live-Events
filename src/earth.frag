@@ -1,6 +1,7 @@
 precision highp float;
 uniform vec2 resolution;
 uniform vec2 center;
+uniform vec2 subsolar;
 uniform float radius;
 uniform vec2 rotation;
 uniform sampler2D ground;
@@ -10,13 +11,15 @@ uniform float cover;
 uniform sampler2D surface;
 uniform int thematic;
 uniform int mode;
+uniform int flatView;
 uniform vec3 tint;
 const float pi=3.14159265;
 void main(){
   vec2 p=(gl_FragCoord.xy-center)/radius;
-  float d=length(p);
-  float k=dot(p/max(.001,d),vec2(-.78,.625));
-  float sun=pow(max(0.,k),240.);
+  bool flatMap=flatView==1;
+  float d=flatMap?0.:length(p);
+  float k=flatMap?0.:dot(p/max(.001,d),vec2(-.78,.625));
+  float sun=mode==4?0.:pow(max(0.,k),240.);
   float bright=.56+.44*k;
   if (d>1.){
     float f=(d-1.)*min(radius/resolution.y,.54)*2.5;
@@ -31,6 +34,11 @@ void main(){
   float c=cos(rotation.y), s=sin(rotation.y);
   float lat=asin(clamp(p.y*c+z*s,-1.,1.));
   float lon=atan(p.x,z*c-p.y*s)+rotation.x;
+  if(flatMap){
+    lat=p.y*pi+rotation.y;
+    lon=p.x*pi+rotation.x;
+    if(abs(lat)>pi*.5||abs(p.x)>1.)discard;
+  }
   vec2 uv=vec2(.5+lon/(2.*pi),.5-lat/pi);
   // Keep mip derivatives continuous across the antimeridian.
   float bias=abs(abs(lon-rotation.x)-pi)<.04 ? -14. : -.63;
@@ -38,7 +46,8 @@ void main(){
   vec3 night=texture2D(lights,uv).rgb;
   float cloud=texture2D(clouds,uv,bias).r*cover;
   float light=dot(vec3(p,z),normalize(vec3(-.74,.55,.44)));
-  float day=smoothstep(-.32,.50,light);
+  if(mode==5)light=sin(lat)*sin(subsolar.y)+cos(lat)*cos(subsolar.y)*cos(lon-subsolar.x);
+  float day=mode==5?smoothstep(-.13,.06,light):smoothstep(-.32,.50,light);
   float ocean=smoothstep(.035,.14,land.b-land.r);
   land=mix(land*vec3(1.02,.96,.87),land*vec3(.29,.52,.58)+vec3(.002,.02,.056),ocean);
   land=mix(vec3(dot(land,vec3(.3,.6,.1))),land,1.18);
@@ -59,7 +68,21 @@ void main(){
     color+=vec3(.10,.74,.74)*grid*.34+vec3(.35,1.,.78)*night.r*1.85;
     color+=vec3(.06,.14,.13)*smoothstep(.15,.8,terrain);
   }
-  if(thematic>0){
+  if(mode==4){
+    vec4 mask=texture2D(surface,vec2(fract(uv.x),uv.y));
+    float border=thematic==3?max(0.,mask.r-.04):0.;
+    float terrain=dot(land,vec3(.29,.61,.10));
+    float dry=thematic==3?mask.a:1.-ocean;
+    vec3 rock=vec3(.065,.088,.14)+vec3(.25,.21,.176)*terrain;
+    color=mix(vec3(.003,.032,.075)+night*.28,rock,dry);
+    color+=vec3(.95,.72,.39)*border*.54;
+    float pool = texture2D(lights,uv,1.15).r;
+    float gold=pow(max(0.,night.r-.035),1.06)*2.6+max(0.,pool-.035)*3.;
+    color+=vec3(min(1.22,gold),min(.89,gold*.72),min(.48,gold*.24));
+    color+=cloud*vec3(.095,.129,.19)*(.4+.6*bright);
+    color+=vec3(.025,.084,.17)*(1.-z);
+  }
+  if(thematic==1||thematic==2){
     vec4 field=texture2D(surface,vec2(fract(uv.x),uv.y));
     float terrain=dot(land,vec3(.29,.61,.10));
     vec3 muted=mix(vec3(.07,.15,.22)*(.65+terrain),vec3(.008,.042,.11),ocean);

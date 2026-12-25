@@ -1,12 +1,17 @@
-import { useEffect, useRef, useMemo, useLayoutEffect } from 'react'
+import { sunlight } from './passes'
+import { useState, useEffect, useRef, useMemo, useLayoutEffect } from 'react'
 import { radians as rad, earthRenderer } from './renderer'
+import { atlas, geometry } from './atlas'
 import { layers } from './data'
 import Markers, { projectRecords } from './Markers'
 const clamp = (x, min, max) => Math.min(max, Math.max(min, x))
-export const home = { lon: 17, lat: 18, zoom: 1 }
+export const home = { lon: 22, lat: 22, zoom: 1 }
 export const zoomLevel = (n) => clamp(n, 0.62, 14)
 export default function Globe({
+  flat,
+  focused,
   camera,
+  instant,
   setCamera,
   records,
   overlay,
@@ -26,27 +31,28 @@ export default function Globe({
     pointers = useRef(new Map()),
     drag = useRef()
   const { width, height } = size
-  const mobile = width < 740
-  const r =
-    Math.max(
-      82,
-      Math.min(
-        height * 0.4,
-        (height - (mobile ? 220 : 141)) / 2,
-        width * (mobile ? 0.467 : 0.282),
-      ),
-    ) * camera.zoom
+  const [borders, setBorders] = useState(null)
+  const cameraQueue = useRef([])
+  const cameraFrame = useRef(null)
+  const scheduleCamera = useMemo(() => (update) => { cameraQueue.current.push(update); if (cameraFrame.current !== null) return; cameraFrame.current = requestAnimationFrame(() => { cameraFrame.current = null; const batch = cameraQueue.current.splice(0); setCamera((c) => batch.reduce((state, fn) => fn(state), c)) }) }, [setCamera])
+  useEffect(() => () => { if (cameraFrame.current !== null) cancelAnimationFrame(cameraFrame.current); cameraFrame.current = null; cameraQueue.current = [] }, [])
+      useEffect(() => {
+    atlas()
+      .then(setBorders)
+      .catch(() => {})
+  }, [])
   const view = {
     ...size,
-    overlay,
     ...camera,
-    r,
-    x: width * (mobile ? 0.5 : width / height < 1.33 ? 0.54 : 0.5),
-    y: height * (mobile ? (selected ? 0.34 : 0.485) : 0.473),
+    sun: sunlight(instant),
+    ...geometry(size, camera, flat, focused),
+    overlay,
+    atlas: borders,
     tint: selected ? layers[selected.layer][1] : null,
     mode,
     clouds,
   }
+  const { r } = view
   const groups = useMemo(() => {
     const map = {}
     for (const item of records) {
@@ -57,45 +63,65 @@ export default function Globe({
         continue
       ;(map[item.layer] ??= []).push(item)
     }
-    return [
-      'aurora',
-      'aviation',
-      'webcams',
-      'severeStorms',
-      'hotspots',
-      'weather',
-      'drought',
-      'wildfires',
-      'jobs',
-      'quakes',
-      'air',
-      'environment',
-      'floods',
-      'seaLakeIce',
-      'volcanoes',
-      'population',
-      'airports',
-    ].map((key) => {
-      const list = map[key] || []
-      if (key === 'quakes' || key === 'population' || key === 'environment')
-        list.sort((a, b) => b.rank - a.rank)
-      return list
-    })
+    // At world scale take a representative per cell. The full list remains
+    // searchable and local zoom restores every available observation.
+    const currentPlanes = new Set((map.flights || []).map((p) => p.id.slice(6)))
+    if (map.globalFlights)
+      map.globalFlights = map.globalFlights.filter(
+        (p) => !currentPlanes.has(p.id.slice(4)),
+      )
+    return Object.keys(map)
+      .sort((a, b) => Number(b === 'flights') - Number(a === 'flights'))
+      .map((key) => {
+        const list = map[key] || []
+        if (key === 'quakes' || key === 'population' || key === 'environment')
+          list.sort((a, b) => b.rank - a.rank)
+        return list
+      })
   }, [records, enabled, mapKey])
-  const markers = projectRecords(groups, view, selected)
-  useLayoutEffect(() => {
+  const overview = useMemo(
+    () =>
+      groups.map((list) => {
+        if (list.length < 120) return list
+        const cells = new Set()
+        return list.filter(({ lat, lon }) => {
+          const hash = (Math.floor(lat / 3) + 30) * 120 + Math.floor(lon / 3)
+          if (cells.has(hash)) return false
+          cells.add(hash)
+          return true
+        })
+      }),
+    [groups],
+  )
+  const markers = useMemo(() => projectRecords(camera.zoom < 1.4 ? overview : groups, view, selected), [camera.zoom, overview, groups, selected, view.x, view.y, view.r, view.width, view.height, view.lon, view.lat, view.zoom, view.flat, view.overlay])
+    useLayoutEffect(() => {
     const node = canvas.current
     renderer.current = earthRenderer(node)
     return () => renderer.current.dispose()
   }, [])
   useLayoutEffect(() => {
     renderer.current.paint(view)
-  }, [width, height, r, camera, mode, clouds, view.tint, view.y, overlay])
+  }, [
+    width,
+    height,
+    r,
+    camera,
+    mode,
+    clouds,
+    view.tint,
+    view.y,
+    view.x,
+    overlay,
+    borders,
+    flat,
+    mode === 5 ? instant : 0,
+  ])
   useEffect(() => {
     function wheel(e) {
       e.preventDefault()
+      onInteract()
       cancel()
-      setCamera((c) => ({
+      scheduleCamera((c) => ({
         ...c,
         zoom: zoomLevel(c.zoom * Math.exp(-clamp(e.deltaY, -120, 120) * 0.002)),
       }))
@@ -103,7 +129,7 @@ export default function Globe({
     const node = canvas.current
     node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
-  }, [setCamera, cancel])
+  }, [scheduleCamera, cancel])
   function pinch() {
     const [a, b] = pointers.current.values()
     return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
@@ -129,13 +155,13 @@ export default function Globe({
     if (Math.hypot(e.clientX - drag.current.x, e.clientY - drag.current.y) > 3)
       drag.current.moved = true
     const ratio = distance ? pinch() / distance : 1
-    setCamera((c) =>
+    scheduleCamera((c) =>
       distance
         ? { ...c, zoom: zoomLevel(c.zoom * ratio) }
         : {
             ...c,
-            lat: clamp(c.lat + (dy * 66) / r, -90, 90),
-            lon: (c.lon - (dx * 68) / r) % 360,
+            lat: clamp(c.lat + (dy * (flat ? 180 : 66)) / r, -90, 90),
+            lon: (c.lon - (dx * (flat ? 180 : 68)) / r) % 360,
           },
     )
   }
@@ -144,8 +170,8 @@ export default function Globe({
     if (e.type === 'pointercancel' || drag.current?.moved) return
     const u = (e.clientX - view.x) / r,
       v = (view.y - e.clientY) / r,
-      z = Math.sqrt(1 - u * u - v * v)
-    const pin = markers.dots.find(
+      z = flat ? 1 : Math.sqrt(1 - u * u - v * v)
+    const pin = (view.zoom < 1.4 && !flat ? markers.chosen : markers.dots).find(
       (p) => Math.hypot(p.left - e.clientX, p.top - e.clientY) < 7,
     )
     if (pin) {
@@ -158,10 +184,23 @@ export default function Globe({
     }
     const c = Math.cos(camera.lat * rad),
       s = Math.sin(camera.lat * rad)
-    const lat = Math.asin(v * c + z * s) / rad,
+    const lat = flat ? camera.lat + v * 180 : Math.asin(v * c + z * s) / rad,
       lon =
-        ((Math.atan2(u, z * c - v * s) / rad + camera.lon + 540) % 360) - 180
-    const target = overlay?.at(lat, lon)
+        (((flat ? u * 180 : Math.atan2(u, z * c - v * s) / rad) +
+          camera.lon +
+          540) %
+          360) -
+        180
+    if (Math.abs(lat) > 90 || Math.abs(u) > 1) return
+    const code = borders?.country(lat, lon)
+    const target =
+      overlay?.at(lat, lon) ||
+      (code &&
+        records.find(
+          (d) =>
+            d.code === code &&
+            (d.layer === 'population' || d.layer === 'place'),
+        ))
     if (target) {
       select(target)
       return
@@ -176,6 +215,15 @@ export default function Globe({
   }
   return (
     <>
+      {!flat && camera.zoom < 1.2 && (
+        <div
+          className="orbits"
+          style={{ left: view.x, top: view.y, width: r * 2, height: r * 2 }}
+        >
+          <i />
+          <i />
+        </div>
+      )}
       <canvas
         ref={canvas}
         aria-label="Interactive Earth. Drag to rotate, scroll to zoom, select a point to explore."

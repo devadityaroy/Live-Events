@@ -1,5 +1,7 @@
+import {monitorSources} from './monitors.js'
 // The polling cadence and cache expiration share the same source of truth.
 export const sources = {
+  ...monitorSources,
   quakes: [
     60,
     'USGS',
