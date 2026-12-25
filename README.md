@@ -1,71 +1,199 @@
+<p align="center">
+  <img src="Media/annotated_image.png" alt="Earth Orbit" width="100%">
+</p>
+
+
 # Orbital
 
-Explore a WebGL Earth with 17 layers, place search, local event timelines, country comparisons and dated satellite imagery. React runs in the browser. Node serves the app and retrieves the feeds.
+A live global monitor on an interactive 3D Earth. Orbital brings earthquakes, storms, wildfires, flights, ships, satellites, news, markets and more into one browser dashboard, with a timeline to replay what happened.
 
-## Run locally
+Built with React, WebGL and a small Node server. **No API keys are needed.**
 
-Use Node 22.12+ and npm. From the project directory, run `npm ci` and then `npm run dev` for development. For the production build, run `npm run build && npm start` and open [Orbital](http://127.0.0.1:3000/). Set HOST and PORT to change the binding. Keep dist/, public/, server/, shared/ and dependencies together. A static copy of dist/ lacks the feed server.
+## Features
 
-- `npm test` checks source parsing, review and expiry handling, replay, location matching, search and freshness.
-- `npm run snapshot` exports the latest feed responses for inspection to .data/snapshots/. The app never serves these exports.
-- `python3 scripts/reference.py` rebuilds city and country search data and bundled reference files. Set DATA_CACHE to an empty directory for fresh downloads. Run `python3 scripts/zones.py` to regenerate the NWS forecast zone lookup from the pinned archive, or pass a newer zone ZIP as its first argument. Run `python3 scripts/boundaries.py` for country outlines and the density extract. The committed extract uses 2026 estimates. Keep the year in shared/maps.js and credits in sync when regenerating. Rebuild and restart after reference changes.
+**Globe and map**
+- Switch between a 3D globe and a flat map, and jump to a region.
+- Six Earth styles: Satellite, Night lights, Daylight, Atlas, Orbital and Sunlight.
+- 69 data layers, with presets for Overview, Tech, Finance, Commodities, Energy, Climate and Good news.
+- Color maps for temperature, air quality, population density, renewable electricity and aurora forecast.
 
-## Explore
+**Events and time**
+- Timeline covering 24 hours, or 7, 14 or 30 days, with playback.
+- **Spectate events** flies between reports automatically: world highlights, latest reports, fire watch, storms, polar lights, cameras and more.
+- Each location has a local timeline (50 to 2,000 km radius), a satellite view of the area and a before/after NASA image comparison.
+- Upcoming satellite passes over a selected point.
 
-Drag, zoom or rotate Earth. Use Ctrl/Command K to search places, events and employers. Open **More layers** to browse every result, including overlapping points and records without reliable coordinates. Switches control what appears on the globe. Choose **Spectate events** to travel between reports, or select an individual marker. The rings, particles, trails, tint and lighting highlight the selection. They do not measure the extent or intensity of a hazard.
+**News, markets and countries**
+- Headlines from world, regional and specialist publishers, pinned to the places they mention.
+- Keyword alerts and saved stories.
+- Indices, stocks, commodities, FX, rates and crypto with a watchlist, plus Polymarket predictions.
+- Country comparisons using World Bank and Our World in Data figures.
+- Supply chain view with major maritime chokepoints.
 
-Use the UTC timeline for hourly steps over 24 hours or daily steps over 7, 14 or 30 days. Replay draws from the records the providers still return. It trims future observations from tracks and applies published closures. Earlier revisions of a report may be unavailable. Jobs, cameras, current weather and warnings, air quality and reference layers return at **Now**. Country details offer separate annual comparisons. The satellite comparison requests dated NASA images for the same area. Clouds, polar darkness and coverage gaps can obscure them.
+**Also included**
+- Public webcams, live TV channels and a job listings layer (beta).
+- Search across places, events, layers, tickers and jobs.
+- Saved views, and JSON export of layers, news and markets.
 
-### Color maps and tours
+Preferences, alerts, watchlists and saved items stay in your browser's local storage. There are no accounts.
 
-Select **Temp**, **Air**, **People**, **Power** or **Aurora** to isolate a color map. Click the active mode again to restore the other layers. The temperature and AQI fields use distance-weighted interpolation with a finite radius near sampled locations. Uncovered areas are unshaded. Selecting the field opens the nearest sampled location. People uses national estimates of people per square kilometer. Power shows each country's latest annual renewable share of electricity. Aurora shows the modeled probability and valid time. A low probability or daylight can prevent a sighting.
+## Getting started
 
-Spectate events opens World highlights. Choose Latest reports, Fire watch, Storms & skies, Polar lights & ice, People & power, Public cameras or Enabled layers from the tour menu. The world tour includes categories outside the default pin set. Pause and Next work on individual stops.
+You need **Node.js 22.12 or newer**, npm and a browser with WebGL.
 
-### Feed selection
+```bash
+git clone https://github.com/devadityaroy/Live-Events.git
+cd Live-Events
+npm ci
+npm run dev
+```
 
-Matching international events compete by observation or revision time and source identifier. A newer closure removes the marker. Updates follow the same event into the detail panel when the preferred provider changes. In the current view, older EONET records move to standby if another source in their category has newer observations and the EONET observation is over 48 hours old (eight days for weekly ice positions). Independently issued regional notices can describe the same event, especially where no shared ID exists. The current time and replay remain distinct. The layer list uses Now for current-only coverage in replay, an ellipsis during loading, and a dash if no provider is available.
+Open the address Vite prints, usually http://localhost:5173.
 
-Every ten minutes the server checks the latest global thermal observations from [Esri VIIRS](https://www.arcgis.com/home/item.html?id=dece90af1a0242dcbf0ca36d30276aa3) and FIRMS MODIS and NOAA-20. It selects the freshest global feed by actual acquisition time and includes recent regional [INPE](https://data.inpe.br/queimadas/portal/pages/secao_downloads/dados-abertos/) detections separately. Esri redistributes NASA data. This gives an alternate delivery path, while INPE supplies separate satellite observations. Live detections age out after 24 hours. **Data sources** shows the providers and dates. Source switching applies where comparable sources exist. A single-source layer with no fresh data can still be delayed or unavailable.
+### Production
 
-## Feed coverage
+```bash
+npm run build
+npm start
+```
 
-**Data sources** separates connection status and check time from publisher timestamps. The intervals below are request schedules while the app is running. Upstream publication times, network delays and background tab throttling affect when changes arrive. Use local authorities for emergency guidance.
+Open http://127.0.0.1:3000.
 
-| Provider | Check interval | Coverage |
+To deploy, keep `dist/`, `public/`, `server/`, `shared/`, `package.json` and the installed dependencies together. Hosting `dist/` alone as a static site will not work, because the live data comes from the Node server.
+
+### Configuration
+
+All settings are optional environment variables.
+
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| [USGS](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) | 1 min | All reported earthquake magnitudes for the past day, M2.5+ for the rest of the month. The catalog provides origin, revisions and review status. Shaking duration is unavailable. |
-| [NOAA NWS](https://www.weather.gov/documentation/services-web-alerts) | 1 min | US severe and extreme warnings with source expiry times. Pins use approximate polygon centers or a matched forecast zone. |
-| [GDACS](https://www.gdacs.org/xml/rss.xml) | 3 min | Global wildfire, flood, drought, cyclone and volcano bulletins. A current bulletin alone cannot establish that a hazard continues. |
-| [NASA EONET](https://eonet.gsfc.nasa.gov/docs/v3) | 5 min | Dated natural events and closures over 30 days, including sea ice. Polygon centers are approximate. |
-| [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/active_fire/) | 10 min | Selected high-confidence MODIS or VIIRS global file plus regional satellite heat observations. Industrial sources can also generate heat. |
-| [Open-Meteo](https://open-meteo.com/en/docs) and [CAMS](https://open-meteo.com/en/docs/air-quality-api) | 10 min weather, 1 h air | Weather in 54 cities and modeled air quality in up to 216 cities. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). |
-| [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) | 10 min METAR, 3 min SIGMET | Recent station temperatures sampled in 1.5° cells and international aviation warnings for storms, volcanic ash and other hazards. |
-| [NSW RFS](https://www.rfs.nsw.gov.au/fire-information/fires-near-me) and [NIFC WFIGS](https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/WFIGS_Incident_Locations_Current/FeatureServer/0) | 5 min | Regional bush, grass and wildland fire incident reports. |
-| [USGS HANS](https://volcanoes.usgs.gov/hans-public/) | 15 min | Elevated US volcano notices. |
-| [US National Ice Center](https://usicecenter.gov/Products/AntarcIcebergs) | 6 h | Weekly Antarctic iceberg positions. |
-| [NOAA SWPC](https://www.swpc.noaa.gov/products/aurora-30-minute-forecast) | 5 min | OVATION polar aurora forecast with peaks in 20° longitude sectors. |
-| Public webcams | 1 min | Refreshable images from [Singapore LTA](https://data.gov.sg/datasets/d_6cdb6b405b25aaaacbaf7689bcc6fae0/view), [DriveBC](https://www.drivebc.ca/), [TfL](https://tfl.gov.uk/traffic/status/), [Fintraffic](https://www.digitraffic.fi/en/road-traffic/) and [GeoNet](https://www.geonet.org.nz/volcano/cameras). Frame timing and availability vary. Volcano pins identify the approximate target. |
-| Job boards | 15 min | Selected public searches and employer feeds described below. |
-| [OurAirports](https://ourairports.com/data/) | Daily | Large airports with scheduled service. |
-| [Our World in Data](https://github.com/owid/energy-data) | Daily | Annual population and electricity series from Ember, Energy Institute, UN and others. Latest available year and terms vary by series. |
+| `PORT` | `3000` | Port for `npm start` |
+| `HOST` | `127.0.0.1` | Set to `0.0.0.0` to allow access from other devices |
+| `NAUKRI_FEED_URL` | unset | Your own authorized Naukri job adapter ([format](#naukri-adapter)) |
 
-Feed definitions live in shared/sources.js. The server warms feeds on startup and coalesces concurrent requests to /api/feed/{key}. If a refresh fails, a previous result younger than two check intervals may appear with an offline flag and its original timestamp. The disk cache is in .data/current/. Bundled country and airport data are labeled as saved references when used. Missing event data stays unavailable.
+```bash
+PORT=8080 HOST=0.0.0.0 npm start
+```
 
-## Jobs and addresses
+### Commands
 
-Coverage includes seven employers via [Greenhouse](https://developers.greenhouse.io/job-board.html), six via [SmartRecruiters](https://dev.smartrecruiters.com/) with up to 100 posts each, public [LinkedIn](https://www.linkedin.com/jobs/) engineering searches in India, the US and UK, and [Wellfound](https://wellfound.com/jobs) software engineering searches in India and the US. Employer boards span multiple countries and job families. Public search access and markup may change. Check the original posting before applying.
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Development server with live feeds |
+| `npm run build` | Build the front end into `dist/` |
+| `npm start` | Serve the build and the feed API |
+| `npm run preview` | Preview the build with Vite |
+| `npm test` | Run the test suite |
+| `npm run snapshot` | Save current feed responses to `.data/snapshots/` for inspection |
 
-Filter for published addresses in Jobs. A pin can represent supplied coordinates or an approximate city center, including the first city on a multi-location posting. A published street address opens separately in Maps. Remote and unlocated roles remain searchable.
+## Using Orbital
 
-[Naukri](https://www.naukri.com/) search links work independently of imports. Direct access to listing data was blocked during setup. To enable pins, set NAUKRI_FEED_URL on the server to an authorized JSON adapter endpoint and restart. The adapter must return an object with a jobs array. Each entry requires id, company, title and an HTTPS Naukri posting url. Optional fields include postedAt and expiresAt as ISO timestamps, active, location, address, numeric lat and lon, and remote. Inactive and expired posts are skipped. This is Orbital's adapter format. No Naukri credentials are included.
+| Action | How |
+| --- | --- |
+| Rotate and zoom | Drag, scroll or pinch |
+| Search | `Ctrl K` or `⌘ K` |
+| Close a panel | `Esc` |
+| Browse a layer | **All layers**, then the arrow beside it |
+| Replay events | Drag the timeline or press play |
+| Check data freshness | **LIVE** indicator at the top (**Data sources**) |
 
-Review provider usage, redistribution and attribution requirements before operating a public deployment.
+Replay is built from what providers still publish, so earlier versions of a report may be missing. Some layers, such as jobs, cameras and current weather, are only available at **Now**.
 
-## Map and search credits
+## How it works
 
-- [GeoNames](https://download.geonames.org/export/dump/) cities15000 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and [mledoze countries](https://github.com/mledoze/countries) under ODbL supply search and reference points. Derived files are public/cities.json and public/reference.json.
-- [Solar System Scope](https://www.solarsystemscope.com/textures/) supplies the NASA-based Earth, cloud and night textures under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Night and cloud textures were resized. The globe uses a fixed composite. [NASA GIBS](https://nasa-gibs.github.io/gibs-api-docs/access-basics/) supplies dated MODIS Terra true-color images on demand.
+```mermaid
+flowchart LR
+  A[Public data providers] --> B[Node feed server]
+  B <--> C[(.data/current cache)]
+  B -->|/api/feed/name| D[React app]
+  E[Bundled reference data] --> D
+  D --> F[WebGL globe]
+```
 
-- [Natural Earth](https://www.naturalearthdata.com/) 1:50m country polygons supply land masks and choropleth boundaries. [OWID population density](https://ourworldindata.org/grapher/population-density) supplies the separate dated density extract. National totals can have a different reference year.
-- For event details the browser requests satellite imagery near the report location and date. Sources include [EUMETSAT and NASA GeoColour](https://view.eumetsat.int/productviewer/productDetails/mtg_fd%3Argb_geocolour?v=default), Meteosat Indian Ocean, and NASA GIBS imagery from GOES, Himawari infrared, NOAA-20 and Terra. The panel labels the image separately. It can show an earlier date, clouds or a regional view without the reported phenomenon. The viewer skips blank frames.
+- The server fetches, parses and normalizes 39 feeds, served at `/api/feed/{name}`.
+- Each feed has its own refresh interval. Concurrent requests for a feed share one upstream fetch.
+- If a refresh fails, a recent cached result is served and marked offline.
+- On startup, `npm start` warms all feeds in the background. Some large datasets take a while to appear.
+
+## Data sources
+
+Intervals are how often each feed is refreshed while the app is in use. Providers may publish less often.
+
+| Category | Providers | Refresh |
+| --- | --- | --- |
+| Earthquakes | [USGS](https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php) | 1 min |
+| Weather alerts | [NOAA NWS](https://www.weather.gov/documentation/services-web-alerts) (US), [Environment Canada](https://weather.gc.ca/) | 1 to 5 min |
+| Disasters and natural events | [GDACS](https://www.gdacs.org/xml/rss.xml), [NASA EONET](https://eonet.gsfc.nasa.gov/docs/v3) | 3 to 5 min |
+| Fires and heat | [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/active_fire/), Esri VIIRS, INPE, NSW RFS, NIFC WFIGS | 5 to 10 min |
+| Volcanoes and ice | [USGS HANS](https://volcanoes.usgs.gov/hans-public/), [US National Ice Center](https://usicecenter.gov/) | 15 min to 6 h |
+| Weather and air quality | [Open-Meteo](https://open-meteo.com/), CAMS, NOAA METAR | 10 min to 1 h |
+| Aurora and aviation hazards | NOAA SWPC, [NOAA Aviation Weather Center](https://aviationweather.gov/) | 3 to 5 min |
+| Aircraft | [adsb.lol](https://www.adsb.lol/), [OpenSky Network](https://opensky-network.org/) | 1 to 15 min |
+| Vessels and satellites | [Fintraffic AIS](https://www.digitraffic.fi/en/marine-traffic/), [CelesTrak](https://celestrak.org/) | 1 min |
+| News | Publisher RSS and Atom feeds, Google News | 90 s to 3 min |
+| Markets | [Yahoo Finance](https://finance.yahoo.com/), [Polymarket](https://polymarket.com/) | 2 to 5 min |
+| Health, internet and radiation | [WHO](https://www.who.int/emergencies/disease-outbreak-news), [IODA](https://ioda.inetintel.cc.gatech.edu/), [Safecast](https://safecast.org/) | 5 min to 1 h |
+| Roads, rivers and space launches | DriveBC, Water Survey of Canada, [The Space Devs](https://thespacedevs.com/) | 5 min to 1 h |
+| Webcams | Singapore LTA, DriveBC, Transport for London, Fintraffic, GeoNet | 1 min |
+| Jobs | Greenhouse, SmartRecruiters, LinkedIn, Wellfound | 15 min |
+| Infrastructure | OurAirports, PeeringDB, TeleGeography cables, Natural Earth ports, WRI power plants | Daily |
+| Country statistics | [World Bank](https://data.worldbank.org/), [Our World in Data](https://github.com/owid/energy-data) | Daily |
+
+### Coverage limits
+
+- Vessel positions cover Finnish waters only, and road events cover British Columbia only.
+- Live flights cover selected regions and military aircraft. The global view is a 15-minute snapshot.
+- News locations are matched from headline text, so pins are approximate.
+- Color maps for temperature and air quality are estimates interpolated around sampled locations.
+- Power plant data is a historical reference and does not show current operating status.
+- Highlight rings and effects mark a selection. They do not show the size of a hazard.
+
+> **Orbital is not an emergency warning system.** Follow your local authorities.
+
+## Jobs
+
+The jobs layer collects public listings from selected Greenhouse and SmartRecruiters employers, and from LinkedIn and Wellfound search pages. Page changes or access restrictions can break these sources. Check the original posting before applying.
+
+### Naukri adapter
+
+Orbital links out to Naukri search by default. To show Naukri jobs on the globe, set `NAUKRI_FEED_URL` to an authorized JSON endpoint that returns `{ "jobs": [...] }`.
+
+- **Required:** `id`, `company`, `title` and `url` (an HTTPS naukri.com link)
+- **Optional:** `postedAt`, `expiresAt`, `active`, `location`, `address`, `lat`, `lon`, `remote`
+
+## Project structure
+
+```
+src/       React UI, WebGL globe and shader, markers, panels
+server/    HTTP server, feed fetchers and parsers, caching
+shared/    Feed definitions and color scales used by both sides
+public/    Earth textures, boundaries, cities and reference data
+scripts/   Python scripts that rebuild reference data
+tests/     Node test runner suites
+```
+
+## Updating reference data
+
+These need Python 3 (standard library only). Run them from the project root, then rebuild and restart.
+
+| Script | Rebuilds |
+| --- | --- |
+| `python3 scripts/reference.py` | City search, countries and airports |
+| `python3 scripts/boundaries.py` | Country outlines and population density |
+| `python3 scripts/zones.py` | NWS forecast zone lookup |
+
+`reference.py` reuses downloads in `.data/`. Set `DATA_CACHE` to an empty directory to fetch fresh copies. `zones.py` also accepts a path to a newer zone ZIP. If you regenerate density data, update the year in `shared/maps.js` and the in-app credits.
+
+## Credits
+
+- City data: [GeoNames](https://download.geonames.org/export/dump/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Country data: [mledoze/countries](https://github.com/mledoze/countries), ODbL
+- Earth, cloud and night textures: [Solar System Scope](https://www.solarsystemscope.com/textures/), based on NASA imagery, CC BY 4.0 (night and cloud textures resized)
+- Country boundaries: [Natural Earth](https://www.naturalearthdata.com/)
+- Population density: [Our World in Data](https://ourworldindata.org/grapher/population-density)
+- Satellite imagery: [NASA GIBS](https://nasa-gibs.github.io/gibs-api-docs/access-basics/) and [EUMETSAT](https://view.eumetsat.int/)
+- Weather and air quality: [Open-Meteo](https://open-meteo.com/), CC BY 4.0
+- Traffic data: [Fintraffic Digitraffic](https://www.digitraffic.fi/), CC BY 4.0
+- London cameras: Powered by TfL Open Data. Contains OS data © Crown copyright and database rights.
+
+Before running a public deployment, review each provider's usage, redistribution and attribution terms.
